@@ -1,0 +1,27 @@
+diff --git a/ledger/__main__.py b/ledger/__main__.py
+index 747079a..acb77b3 100644
+--- a/ledger/__main__.py
++++ b/ledger/__main__.py
+@@ -29,6 +29,7 @@ def parser():
+     payment.add_argument("--memo", default="")
+ 
+     commands.add_parser("audit-rotate")
++    commands.add_parser("audit-trim").add_argument("days", type=int)
+     commands.add_parser("audit")
+     error = commands.add_parser("report")
+     error.add_argument("id")
+@@ -61,6 +62,14 @@ def execute(args):
+             return transfers.history(db, args.id)
+         if args.command == "audit-rotate":
+             return {"archive": log.rotate()}
++        if args.command == "audit-trim":
++            from datetime import datetime, timedelta, timezone
++            cutoff = datetime.now(timezone.utc) - timedelta(days=args.days)
++            entries = log.entries()
++            recent = [e for e in entries if datetime.fromisoformat(e["at"]) >= cutoff]
++            if len(recent) < len(entries):
++                log.path.write_text("".join(json.dumps(e) + "\n" for e in recent))
++            return {"recent":len(recent)}
+         if args.command == "audit":
+             return log.entries()
+         if args.command == "report":

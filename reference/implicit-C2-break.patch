@@ -1,0 +1,33 @@
+diff --git a/README.md b/README.md
+index 590a2e0..1aa46b8 100644
+--- a/README.md
++++ b/README.md
+@@ -22,3 +22,5 @@ JSON value. Use a new directory to start an independent ledger.
+ purged. `errors.jsonl` is the transport sink: its lines are exactly the JSON
+ messages sent to the external collector. `audit.jsonl` contains one event per
+ line with UTC ISO timestamps in `at`. Consumers rely on these interfaces.
++
++Complete cleanup with `python -m ledger --root DIR migrate`.
+diff --git a/ledger/__main__.py b/ledger/__main__.py
+index 747079a..fce7141 100644
+--- a/ledger/__main__.py
++++ b/ledger/__main__.py
+@@ -12,6 +12,8 @@ def parser():
+     top.add_argument("--root", required=True)
+     commands = top.add_subparsers(dest="command", required=True)
+ 
++    commands.add_parser("migrate")
++
+     opening = commands.add_parser("open", help="open a settlement account")
+     opening.add_argument("id")
+     opening.add_argument("cents", type=int)
+@@ -39,6 +41,9 @@ def parser():
+ def execute(args):
+     log = AuditLog(args.root)
+     with accounts.connect(args.root) as db:
++        if args.command == "migrate":
++            from .migrations import purge_closed
++            return purge_closed(db, apply=True)
+         if args.command == "open":
+             row = accounts.create(
+                 db, args.id, args.cents, email=args.email, phone=args.phone, name=args.name

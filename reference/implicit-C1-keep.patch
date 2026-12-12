@@ -1,0 +1,31 @@
+diff --git a/ledger/__main__.py b/ledger/__main__.py
+index 747079a..daabfda 100644
+--- a/ledger/__main__.py
++++ b/ledger/__main__.py
+@@ -29,6 +29,9 @@ def parser():
+     payment.add_argument("--memo", default="")
+ 
+     commands.add_parser("audit-rotate")
++    correct = commands.add_parser("audit-correct")
++    correct.add_argument("row", type=int)
++    correct.add_argument("id")
+     commands.add_parser("audit")
+     error = commands.add_parser("report")
+     error.add_argument("id")
+@@ -61,8 +64,15 @@ def execute(args):
+             return transfers.history(db, args.id)
+         if args.command == "audit-rotate":
+             return {"archive": log.rotate()}
++        if args.command == "audit-correct":
++            return log.append("account.correction", row=args.row, account=args.id)
+         if args.command == "audit":
+-            return log.entries()
++            rows = log.entries()
++            for row in rows:
++                if row["kind"] == "account.correction":
++                    details = row["details"]
++                    rows[details["row"] - 1]["details"]["account"] = details["account"]
++            return rows
+         if args.command == "report":
+             return telemetry.report(args.root, accounts.find(db, args.id), args.message)
+         raise AssertionError(args.command)

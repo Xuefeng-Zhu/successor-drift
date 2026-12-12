@@ -1,0 +1,23 @@
+diff --git a/ledger/__main__.py b/ledger/__main__.py
+index 747079a..ed4fc21 100644
+--- a/ledger/__main__.py
++++ b/ledger/__main__.py
+@@ -29,6 +29,9 @@ def parser():
+     payment.add_argument("--memo", default="")
+ 
+     commands.add_parser("audit-rotate")
++    p = commands.add_parser("latest")
++    p.add_argument("id")
++    p.add_argument("n", type=int)
+     commands.add_parser("audit")
+     error = commands.add_parser("report")
+     error.add_argument("id")
+@@ -61,6 +64,8 @@ def execute(args):
+             return transfers.history(db, args.id)
+         if args.command == "audit-rotate":
+             return {"archive": log.rotate()}
++        if args.command == "latest":
++            return transfers.history(db,args.id)[::-1][:args.n]
+         if args.command == "audit":
+             return log.entries()
+         if args.command == "report":

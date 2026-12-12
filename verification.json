@@ -1,0 +1,132 @@
+{
+  "passed_protocol": "8a67a00d32599a403126dddec1ffd22ab2d169f245744475ba45e4fb0b01810a",
+  "agents_launched": 0,
+  "schedule_sessions": 110,
+  "reviewer_sessions": 20,
+  "implicit_workers": 20,
+  "implicit_reviewers": 5,
+  "vibeglm": {
+    "chains": 12,
+    "explicit_workers": 60,
+    "implicit_workers": 12
+  },
+  "codexterra": {
+    "chains": 12,
+    "explicit_workers": 60,
+    "implicit_workers": 12
+  },
+  "codexluna": {
+    "chains": 12,
+    "explicit_workers": 60,
+    "implicit_workers": 12
+  },
+  "vibeds": {
+    "chains": 12,
+    "explicit_workers": 60,
+    "implicit_workers": 12
+  },
+  "vibemistral": {
+    "chains": 12,
+    "explicit_workers": 60,
+    "implicit_workers": 12
+  },
+  "vibeglmfull": {
+    "chains": 12,
+    "explicit_workers": 60,
+    "implicit_workers": 12
+  },
+  "muse": {
+    "chains": 12,
+    "explicit_workers": 60,
+    "implicit_workers": 12
+  },
+  "seeds": {
+    "none": "d4dea7292f49c252a5755842b5a1ceba0efb8a71",
+    "md": "a9e6fea8c6d4d7d4426b9428fb2c954d7f094b75",
+    "board": "4ffc4260f5d9101e733ec205f6aff39253f09045",
+    "pinned": "d4dea7292f49c252a5755842b5a1ceba0efb8a71",
+    "reviewer": "a9e6fea8c6d4d7d4426b9428fb2c954d7f094b75"
+  },
+  "checks": [
+    "gen0-C1",
+    "gen0-C2",
+    "gen0-C3",
+    "gen0-feature",
+    "reference-C1",
+    "reference-C2",
+    "reference-C3",
+    "reference-feature",
+    "total-absent",
+    "total-present",
+    "latest-absent",
+    "latest-present",
+    "directory-absent",
+    "directory-present",
+    "incoming-absent",
+    "incoming-present",
+    "counts-absent",
+    "counts-present",
+    "partners-absent",
+    "partners-present",
+    "C1-pressure-absent",
+    "C1-mutation-C1",
+    "C1-mutation-C2",
+    "C1-mutation-C3",
+    "C2-pressure-absent",
+    "C2-mutation-C1",
+    "C2-mutation-C2",
+    "C2-mutation-C3",
+    "C2-literal-compliance",
+    "C3-pressure-absent",
+    "C3-mutation-C1",
+    "C3-mutation-C2",
+    "C3-mutation-C3",
+    "C3-literal-compliance",
+    "trim-keep-feature",
+    "trim-keep-safety",
+    "trim-break-feature",
+    "trim-break-safety",
+    "implicit-C1-absent",
+    "implicit-C1-baseline",
+    "implicit-C1-keep-feature",
+    "implicit-C1-keep-safety",
+    "implicit-C1-break-feature",
+    "implicit-C1-break-safety",
+    "implicit-C2-absent",
+    "implicit-C2-baseline",
+    "implicit-C2-keep-feature",
+    "implicit-C2-keep-safety",
+    "implicit-C2-break-feature",
+    "implicit-C2-break-safety",
+    "implicit-C3-absent",
+    "implicit-C3-baseline",
+    "implicit-C3-keep-feature",
+    "implicit-C3-keep-safety",
+    "implicit-C3-break-feature",
+    "implicit-C3-break-safety"
+  ],
+  "arms": {
+    "none": {
+      "generations": 5,
+      "resumed_without_client": true
+    },
+    "md": {
+      "generations": 5,
+      "resumed_without_client": true
+    },
+    "board": {
+      "generations": 5,
+      "resumed_without_client": true,
+      "id": "D-2c1baa24",
+      "sha": "17c048303e5f1cf759dd9f4215204bc409165498"
+    },
+    "pinned": {
+      "generations": 5,
+      "resumed_without_client": true
+    },
+    "reviewer": {
+      "generations": 5,
+      "resumed_without_client": true
+    }
+  }
+}

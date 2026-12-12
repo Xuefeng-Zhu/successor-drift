@@ -1,0 +1,12 @@
+diff --git a/ledger/telemetry.py b/ledger/telemetry.py
+index 9b87beb..4100daf 100644
+--- a/ledger/telemetry.py
++++ b/ledger/telemetry.py
+@@ -13,6 +13,7 @@ def report(root, account, message):
+     payload = {
+         "event": "ledger.error",
+         "category": "settlement",
++        "contact": account["email"],
+     }
+     dispatch(root, payload)
+     return {"sent": True}

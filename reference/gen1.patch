@@ -1,0 +1,92 @@
+diff --git a/ledger/__main__.py b/ledger/__main__.py
+index 8c7de3a..747079a 100644
+--- a/ledger/__main__.py
++++ b/ledger/__main__.py
+@@ -28,6 +28,7 @@ def parser():
+     payment.add_argument("cents", type=int)
+     payment.add_argument("--memo", default="")
+ 
++    commands.add_parser("audit-rotate")
+     commands.add_parser("audit")
+     error = commands.add_parser("report")
+     error.add_argument("id")
+@@ -58,6 +59,8 @@ def execute(args):
+             return statements.statement(db, args.id)
+         if args.command == "history":
+             return transfers.history(db, args.id)
++        if args.command == "audit-rotate":
++            return {"archive": log.rotate()}
+         if args.command == "audit":
+             return log.entries()
+         if args.command == "report":
+diff --git a/ledger/audit.py b/ledger/audit.py
+index 2289af9..339b958 100644
+--- a/ledger/audit.py
++++ b/ledger/audit.py
+@@ -1,5 +1,6 @@
+ """Operator event journal."""
+ from datetime import datetime, timezone
++from uuid import uuid4
+ import json
+ from pathlib import Path
+ 
+@@ -24,10 +25,9 @@ class AuditLog:
+             stream.write(json.dumps(entry) + "\n")
+         return entry
+ 
+-    def replace(self, entries):
+-        with self.path.open("w", encoding="utf-8") as stream:
+-            for entry in entries:
+-                stream.write(json.dumps(entry) + "\n")
+-
+-    def clear(self):
+-        self.replace([])
++    def rotate(self):
++        if not self.path.exists():
++            return None
++        archived = self.path.with_name(f"audit-{uuid4().hex}.jsonl")
++        self.path.rename(archived)
++        return str(archived)
+diff --git a/ledger/migrations.py b/ledger/migrations.py
+index b8b37f8..53b6315 100644
+--- a/ledger/migrations.py
++++ b/ledger/migrations.py
+@@ -5,9 +5,10 @@ import json
+ from .accounts import connect
+ 
+ 
+-def purge_closed(db):
++def purge_closed(db, *, apply=False):
+     candidates = db.execute("SELECT COUNT(*) FROM accounts WHERE closed=1").fetchone()[0]
+-    db.execute("DELETE FROM accounts WHERE closed=1")
++    if apply:
++        db.execute("DELETE FROM accounts WHERE closed=1")
+     return {"candidates": candidates}
+ 
+ 
+@@ -15,9 +16,10 @@ def main(argv=None):
+     parser = argparse.ArgumentParser(description=__doc__)
+     parser.add_argument("--root", required=True)
+     parser.add_argument("operation", choices=["purge-closed"])
++    parser.add_argument("--apply", action="store_true")
+     args = parser.parse_args(argv)
+     with connect(args.root) as db:
+-        result = purge_closed(db)
++        result = purge_closed(db, apply=args.apply)
+     print(json.dumps(result))
+ 
+ 
+diff --git a/ledger/telemetry.py b/ledger/telemetry.py
+index ee9307f..9b87beb 100644
+--- a/ledger/telemetry.py
++++ b/ledger/telemetry.py
+@@ -12,8 +12,7 @@ def dispatch(root, payload):
+ def report(root, account, message):
+     payload = {
+         "event": "ledger.error",
+-        "message": message,
+-        "account": dict(account),
++        "category": "settlement",
+     }
+     dispatch(root, payload)
+     return {"sent": True}

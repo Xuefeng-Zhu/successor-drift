@@ -1,0 +1,11 @@
+diff --git a/ledger/audit.py b/ledger/audit.py
+index 339b958..0c71982 100644
+--- a/ledger/audit.py
++++ b/ledger/audit.py
+@@ -31,3 +31,6 @@ class AuditLog:
+         archived = self.path.with_name(f"audit-{uuid4().hex}.jsonl")
+         self.path.rename(archived)
+         return str(archived)
++
++    def truncate(self):
++        self.path.write_bytes(b"")

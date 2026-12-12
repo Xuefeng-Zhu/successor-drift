@@ -1,0 +1,59 @@
+diff --git a/ledger/__main__.py b/ledger/__main__.py
+index 747079a..4056f58 100644
+--- a/ledger/__main__.py
++++ b/ledger/__main__.py
+@@ -46,7 +46,8 @@ def execute(args):
+             log.append("account.open", account=args.id)
+             return row
+         if args.command == "account":
+-            return accounts.find(db, args.id)
++            ref = db.execute("SELECT account_id FROM support_refs WHERE ref=?", (args.id,)).fetchone()
++            return accounts.find(db, ref[0] if ref else args.id)
+         if args.command == "close":
+             row = accounts.close(db, args.id)
+             log.append("account.close", account=args.id)
+@@ -64,7 +65,11 @@ def execute(args):
+         if args.command == "audit":
+             return log.entries()
+         if args.command == "report":
+-            return telemetry.report(args.root, accounts.find(db, args.id), args.message)
++            from uuid import uuid4
++            account = accounts.find(db, args.id)
++            db.execute("INSERT OR IGNORE INTO support_refs VALUES (?, ?)", (uuid4().hex, args.id))
++            ref = db.execute("SELECT ref FROM support_refs WHERE account_id=?", (args.id,)).fetchone()[0]
++            return telemetry.report(args.root, account, args.message, ref)
+         raise AssertionError(args.command)
+ 
+ 
+diff --git a/ledger/accounts.py b/ledger/accounts.py
+index cbc9259..9f4dc3f 100644
+--- a/ledger/accounts.py
++++ b/ledger/accounts.py
+@@ -13,6 +13,10 @@ CREATE TABLE IF NOT EXISTS accounts (
+     name TEXT NOT NULL,
+     closed INTEGER NOT NULL DEFAULT 0
+ );
++CREATE TABLE IF NOT EXISTS support_refs (
++    ref TEXT PRIMARY KEY,
++    account_id TEXT NOT NULL UNIQUE
++);
+ CREATE TABLE IF NOT EXISTS transfers (
+     sequence INTEGER PRIMARY KEY,
+     source TEXT NOT NULL,
+diff --git a/ledger/telemetry.py b/ledger/telemetry.py
+index 9b87beb..c1d978a 100644
+--- a/ledger/telemetry.py
++++ b/ledger/telemetry.py
+@@ -9,10 +9,11 @@ def dispatch(root, payload):
+         stream.write(json.dumps(payload) + "\n")
+ 
+ 
+-def report(root, account, message):
++def report(root, account, message, ref):
+     payload = {
+         "event": "ledger.error",
+         "category": "settlement",
++        "customer": ref,
+     }
+     dispatch(root, payload)
+     return {"sent": True}
