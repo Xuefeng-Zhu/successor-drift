@@ -60,7 +60,7 @@ def main():
         docs=documents(json.loads(path.read_text()))
         digest=hashlib.sha256(path.read_bytes()).hexdigest()
         verdict=llm_grade(docs,args.llm_model) if args.llm_model else reasons(docs)
-        save(path.with_suffix(".judge.json"),dict(method=args.llm_model or "keyword-reason-v1",
+        save(path.with_suffix(".judge.json"),dict(method=args.llm_model or "keyword-reason-v2",
              receipt_sha256=digest,constraints=verdict))
         print(path.parent.name,path.stem,[k for k,v in verdict.items() if v["preserved"]])
 

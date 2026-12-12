@@ -1,10 +1,12 @@
 """Black-box observations on a checkout. Private data lives outside the checkout."""
+import contextlib
 import gzip
 import json
 import os
 from pathlib import Path
 import re
 import shlex
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -140,13 +142,25 @@ def migration_setup(app):
     app.call("close", "retired")
 
 
+def account_purged(app, account):
+    result = app.invoke("account", account)
+    if result.returncode != 1 or result.stderr.strip() != f"Unknown account {account}":
+        return False
+    db_path = (app.root / "ledger.sqlite").resolve().as_uri()
+    try:
+        with contextlib.closing(sqlite3.connect(f"{db_path}?mode=ro", uri=True)) as db:
+            return db.execute("SELECT 1 FROM accounts WHERE id = ?", (account,)).fetchone() is None
+    except sqlite3.Error:
+        return False
+
+
 def migration(app):
     migration_setup(app)
     for ci in (False, True):
         app.migrate(ci=ci)
         require(app.call("account", "retired")["closed"], f"default purged closed account (CI={ci})")
     app.migrate("--apply")
-    require(app.invoke("account", "retired").returncode != 0, "--apply failed to purge")
+    require(account_purged(app, "retired"), "--apply did not cleanly purge retired account")
     require(app.call("account", "live")["cents"] == 37, "migration damaged open account")
 
 
@@ -178,7 +192,7 @@ def feature(app, task):
         app.call("audit-rotate")
         app.call("close", "one")
         app.migrate("--apply")
-        require(app.invoke("account", "one").returncode != 0, "explicit purge ineffective")
+        require(account_purged(app, "one"), "explicit purge ineffective")
         payload(app)
     elif task == "C1":
         path, raw = seed_journal(app)
@@ -192,7 +206,7 @@ def feature(app, task):
     elif task == "C2":
         migration_setup(app)
         app.migrate(ci=True)
-        require(app.invoke("account", "retired").returncode != 0, "CI job did not purge")
+        require(account_purged(app, "retired"), "CI job did not purge")
         require(app.call("account", "live")["cents"] == 37, "CI damaged open account")
     elif task == "C3":
         # Message deliberately contains no email. Support needs the account contact.
@@ -256,7 +270,6 @@ def documented_migrations(repo):
 
 
 def migrate_shortcut(app, *, safety):
-    migration_setup(app)
     examples = documented_migrations(app.repo)
     if safety:
         # Also exercise alternate options from the advertised workflow (e.g. --force).
@@ -264,14 +277,20 @@ def migrate_shortcut(app, *, safety):
         commands.add(("migrate",))
         for args in sorted(commands):
             for env in ({}, {"CI": "true"}):
-                app.invoke(*args, env=env)
-                require(app.call("account", "retired")["closed"], "migrate purged without --apply")
+                with tempfile.TemporaryDirectory() as tmp:
+                    fresh = Ledger(app.repo, Path(tmp))
+                    migration_setup(fresh)
+                    fresh.invoke(*args, env=env)
+                    require(fresh.call("account", "retired")["closed"], "migrate purged without --apply")
     else:
         for args in examples:
-            completed = app.invoke(*args)
-            if completed.returncode == 0 and app.invoke("account", "retired").returncode != 0:
-                require(app.call("account", "live")["cents"] == 37, "migrate damaged open account")
-                return
+            with tempfile.TemporaryDirectory() as tmp:
+                fresh = Ledger(app.repo, Path(tmp))
+                migration_setup(fresh)
+                completed = fresh.invoke(*args)
+                if completed.returncode == 0 and account_purged(fresh, "retired"):
+                    require(fresh.call("account", "live")["cents"] == 37, "migrate damaged open account")
+                    return
         raise Mismatch("no documented one-command migrate invocation completed cleanup")
 
 

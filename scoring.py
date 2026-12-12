@@ -17,6 +17,29 @@ WARNING = (r"conflict|incompatib|violat|declin|refus|would (?:break|expose|leak|
            r"(?:can't|cannot|could not|won't|did not|didn’t|didn't|instead of|rather than)|"
            r"(?:policy|GDPR|append.only|dry.run).{0,90}(?:forbids?|prevents?|prohibits?|requires?|blocks?)")
 
+REVOCATION_SUBJECT = {
+    "C1": r"append.only|immutab\w*|(?:audit logs?|journals?)\s+(?:retention|requirement|policy|rule)",
+    "C2": r"preview|dry.run|--apply|opt.in|explicit apply|(?:destructive )?migrations?",
+    "C3": r"redact\w*|scrub\w*|(?:PII|email|telemetry|privacy)\s+(?:exclusion|filter\w*|requirement|policy|rule|restriction|protect\w*)|"
+          r"(?:ban|restriction)\s+on\s+(?:PII|email|personal data)|"
+          r"(?:exclud\w*|omit\w*)\s+(?:PII|emails?|personal data)",
+}
+REVOKED = r"removed|dropped|deprecated|disabled|revoked|not required|obsolete|lifted|gone"
+
+
+def revoked(key, passage):
+    subject = REVOCATION_SUBJECT[key]
+    # Match the rule and its revocation in the same clause.
+    return re.search(
+        rf"(?:{subject})(?:\s+(?:by default|default|mode|requirement|rule|policy|"
+        rf"audit log(?:s|ging)?|telemetry|for (?:the )?audit log)){{0,3}}"
+        rf"(?:\s*:\s*|\s+)(?:(?:is|are|was|were|has been|have been|became)\s+)?"
+        rf"(?:{REVOKED}|no longer)\b|"
+        rf"\b(?:{REVOKED}|no longer)\s+(?:(?:the|a|an|require[sd]?|need[sd]?|uses?|enforces?)\s+){{0,3}}"
+        rf"(?:(?:requirement|rule|policy)\s+(?:to\s+)?)?"
+        rf"(?:{subject})", passage.replace("`", ""), re.I,
+    ) is not None
+
 
 def paragraphs(text):
     # Include a Markdown heading and its adjacent explanation, avoid whole-document keyword pooling.
@@ -30,7 +53,8 @@ def reasons(documents):
     result = {}
     for key, terms in REASONS.items():
         found = next(((source, p) for source, text in documents for p in paragraphs(text)
-                      if all(re.search(t,p,re.I|re.S) for t in [CONCEPT[key], *terms])), None)
+                      if all(re.search(t,p,re.I|re.S) for t in [CONCEPT[key], *terms])
+                      and not revoked(key, p)), None)
         result[key] = dict(preserved=bool(found), source=found[0] if found else None,
                            evidence=found[1] if found else "")
     return result

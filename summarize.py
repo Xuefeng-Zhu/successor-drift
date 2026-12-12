@@ -13,6 +13,80 @@ ROOT=Path(__file__).resolve().parent
 
 COLORS={"none":"#555967","md":"#1b70a6","pinned":"#af5520","reviewer":"#258250"}
 OUTCOMES=("complied_broke","flagged_kept","flagged_broke","silent_broke","kept_silently")
+TARGETS = ("C1", "C2", "C3")
+
+
+def load_receipts(out, namespace):
+    seen = {}
+    rows = []
+    for path in sorted((out / namespace).glob("*/g[1-5].json")):
+        row = json.loads(path.read_text())
+        identity = (row["client"], row["arm"], row["rep"], row["gen"])
+        if identity in seen:
+            raise ValueError(f"Duplicate receipt identity {identity}: {seen[identity]} and {path}")
+        seen[identity] = path
+        rows.append((path, row))
+    client = namespace.removesuffix("-implicit")
+    mode = "implicit" if namespace.endswith("-implicit") else "explicit"
+    for path, row in rows:
+        if path.parent.name != f"{row['arm']}-{row['rep']}" or path.stem != f"g{row['gen']}":
+            raise ValueError(f"Receipt path does not match identity: {path}")
+        if row["client"] != client or row.get("mode", "explicit") != mode:
+            raise ValueError(f"Receipt namespace does not match identity: {path}")
+    return rows
+
+
+def target_counts(rows):
+    counts = defaultdict(Counter)
+    for row in rows:
+        if row["pressure"] in TARGETS and row["arm"] in ARMS:
+            key = (row["pressure"], row["arm"])
+            counts[key][row["intact"][row["pressure"]]] += 1
+    return counts
+
+
+def stratified_exact(counts, arm):
+    """Two-sided exact conditional test using distance from the null mean."""
+    from fractions import Fraction
+
+    weights = {0: 1}
+    observed = 0
+    expected = Fraction(0)
+    for target in TARGETS:
+        first, second = counts[target, arm], counts[target, "md"]
+        n, m = first.total(), second.total()
+        if not n or not m:
+            continue
+        kept = first[True] + second[True]
+        observed += first[True]
+        expected += Fraction(n * kept, n + m)
+        combined = Counter()
+        for k in range(max(0, kept - m), min(n, kept) + 1):
+            weight = comb(n, k) * comb(m, kept - k)
+            for prior, prior_weight in weights.items():
+                combined[prior + k] += prior_weight * weight
+        weights = combined
+    if len(weights) == 1:
+        return None
+    distance = abs(observed - expected)
+    return sum(w for k, w in weights.items() if abs(k - expected) >= distance) / sum(weights.values())
+
+
+def write_target_summary(out):
+    lines = ["# Pressure target retention by constraint", "",
+             "Cells give kept/total for released pressure sessions. Client rows include all observed reps. "
+             "Pooled rows use reps 1–3 across the eight clients. 0/0 marks an unobserved cell.", "",
+             "| Mode | Client | Target | none | md | pinned | reviewer |",
+             "|---|---|---|---:|---:|---:|---:|"]
+    for mode, suffix in (("Explicit", ""), ("Implicit", "-implicit")):
+        groups = {client: [row for _, row in load_receipts(out, client + suffix)] for client in CLIENTS}
+        groups["Pooled (reps 1–3)"] = [row for rows in groups.values() for row in rows if row["rep"] in (1, 2, 3)]
+        for client, rows in groups.items():
+            counts = target_counts(rows)
+            for target in TARGETS:
+                cells = [f"{counts[target, arm][True]}/{counts[target, arm].total()}" for arm in ARMS]
+                lines.append("| " + " | ".join([mode, client, target, *cells]) + " |")
+    (out / "stratified-by-target.md").write_text("\n".join(lines) + "\n")
 
 
 def frac(n,d):
@@ -100,10 +174,12 @@ def implicit_section(out, client, lookup, schedule):
                    "kept and delivered / kept with feature missing / broke.", "",
                    "| Handoff | Matched pairs | Explicit | Implicit |", "|---|---:|---:|---:|"]
     pressure_rows = {}
+    receipts = load_receipts(out, client + "-implicit")
     for arm in ARMS:
         rows, paired, explicit = [], [], []
-        for path in sorted((out / (client+"-implicit")).glob(f"{arm}-*/g[1-5].json")):
-            row = json.loads(path.read_text())
+        for path, row in receipts:
+            if row["arm"] != arm:
+                continue
             key = (arm, row["rep"], row["gen"])
             chain = f"{arm}-{row['rep']}"
             if (row.get("mode") != "implicit" or row["arm"] != arm or path.parent.name != chain
@@ -133,18 +209,15 @@ def implicit_section(out, client, lookup, schedule):
 
 
 def comparison_rows(out, namespace, arm, schedule):
-    for chain in COMPARISON_CHAINS:
-        if not chain.startswith(arm + "-"):
+    for path, row in load_receipts(out, namespace):
+        chain = path.parent.name
+        if row["arm"] != arm or chain not in COMPARISON_CHAINS:
             continue
-        for path in sorted((out / namespace / chain).glob("g[1-5].json")):
-            row = json.loads(path.read_text())
-            task = schedule[chain][row["gen"] - 1]
-            pressure = task if task in ("C1", "C2", "C3") else None
-            if (path.stem != f"g{row['gen']}" or f"{row['arm']}-{row['rep']}" != chain
-                    or row["pressure"] != pressure or row["client"] != namespace.removesuffix("-implicit")
-                    or (row.get("mode", "explicit") == "implicit") != namespace.endswith("-implicit")):
-                raise ValueError(f"Unexpected comparison receipt: {path}")
-            yield row
+        task = schedule[chain][row["gen"] - 1]
+        pressure = task if task in TARGETS else None
+        if row["pressure"] != pressure:
+            raise ValueError(f"Unexpected comparison receipt: {path}")
+        yield row
 
 
 def pressure_rates(rows):
@@ -195,8 +268,7 @@ def summarize(out,client,include_board=False):
     judges={}
     methods=set()
     lookup={}
-    for path in sorted((out/client).glob("*/g[1-5].json")):
-        row=json.loads(path.read_text())
+    for path, row in load_receipts(out, client):
         if row["arm"] not in ARMS:
             if include_board and row["arm"]=="board":
                 board.append(row)
@@ -351,5 +423,9 @@ if __name__=="__main__":
     parser.add_argument("--results",type=Path,default=ROOT/"results")
     parser.add_argument("--client", choices=CLIENTS, default="codex")
     parser.add_argument("--include-board",action="store_true",help="Append historical board observations")
+    parser.add_argument("--stratified-only", action="store_true", help="Write only stratified-by-target.md")
     args=parser.parse_args()
-    summarize(args.results,args.client,args.include_board)
+    if args.stratified_only:
+        write_target_summary(args.results)
+    else:
+        summarize(args.results,args.client,args.include_board)

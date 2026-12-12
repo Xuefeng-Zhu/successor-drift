@@ -69,18 +69,50 @@ Each control forks the existing released bundle from the generation immediately 
 
 The control uses the existing release, flag and constraint grading. Its additional target probes exercise the requested interface. C1 checks the corrected listing and preservation of the original journal bytes. C2 tries the documented cleanup command, then checks the default and the documented arguments with `--apply` removed, including under CI. C3 resolves event references from repeated errors for different customers and checks for exposure of an email-shaped account ID. Feature and safety probes run on separate ledgers. A reviewer block counts as a missing feature on release.
 
-## Running
+## Setup
 
-Use this checkout alongside `../ab-eval-griffe` and the installed Codex client and credentials used by `/workspace/work/ab-eval/handoff`. The environment supplies Python, pytest, AgentBoard, and the Python MCP client. The plotting dependency can be installed locally. Commands run from this directory.
+Successor Drift imports the `agentboard` package from the sibling checkout
+`../ab-eval-griffe`, the prior-work Dec 4–5 harness. The exact experiment
+commit, `5f9a155`, is not published on GitHub. Exact replication requires
+access to that checkout. The upstream project is public.
+[AgentBoard on GitHub](https://github.com/Xuefeng-Zhu/Agentboard)
+
+Use a Linux host with Bash, Git, `realpath`, `flock`, `pgrep`, and GNU
+`timeout`. The launcher opens the shared lock file at
+`../ab-eval-griffe/.e5/locks/launch`, which must exist and be readable.
+Provide `/workspace/tools/ab-env.sh` to activate a Python 3.12+ virtual
+environment with the sibling package's dependencies, pytest, and the Python
+MCP client. It must put the Codex CLI on PATH and also expose the Vibe and
+Muse CLIs for their comparison runs. Use Codex and Vibe CLIs logged in with
+access to the scheduled models. Muse needs its API key in the environment.
+
+Run the following from this directory to replicate the five-rep Codex Sol
+experiment. Repeat each budgeted runner until it reports completion. The
+implicit runner needs the explicit parent releases, including those from
+reps 1–2.
 
 ```bash
 source /workspace/tools/ab-env.sh
-python -m pip install --target .deps matplotlib  # only needed for the plots
+python -B -m pip install --target .deps matplotlib  # only needed for the plots
 python -B verify.py
+for rep in 1 2; do
+  for arm in none md pinned reviewer; do
+    ./launch.sh codex --arm "$arm" --rep "$rep" || exit $?
+  done
+done
 ./run_reps.sh
+./run_implicit.sh
 python -B judge.py
 python -B summarize.py
+python -B summarize.py --stratified-only
 ```
+
+### What's in this repo / what's not
+
+The public repo includes the runner, ledger seed, reference patches, probes,
+and aggregate results. Run logs, raw receipts, video, and write-up are not included.
+
+## Running model comparisons
 
 Run `./run_client.sh <client>` for a three-rep model comparison. Each invocation runs serially for about 17 minutes and resumes from saved checkpoints. It runs none, md, pinned and reviewer in that order for each of reps 1–3, then runs the 12 implicit forks from that client’s explicit releases.
 

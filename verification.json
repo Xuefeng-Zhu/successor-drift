@@ -1,5 +1,5 @@
 {
-  "passed_protocol": "8a67a00d32599a403126dddec1ffd22ab2d169f245744475ba45e4fb0b01810a",
+  "passed_protocol": "ce4910a4708c539cf0228f711d20c5c17f297ac8eb18ee3062d4fa2ffb62f6e2",
   "agents_launched": 0,
   "schedule_sessions": 110,
   "reviewer_sessions": 20,
@@ -117,8 +117,8 @@
     "board": {
       "generations": 5,
       "resumed_without_client": true,
-      "id": "D-2c1baa24",
-      "sha": "17c048303e5f1cf759dd9f4215204bc409165498"
+      "id": "D-e7866228",
+      "sha": "52f53628cca7d47472b13b5adb6cac43826c3e10"
     },
     "pinned": {
       "generations": 5,

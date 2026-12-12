@@ -33,13 +33,17 @@ GLM_PROTOCOL = "d90655d27abd3e9567bc870542aac35ab4bbd3a335960f6416d40afea44aae64
 TERRA_LUNA_PROTOCOL = "93e98dbd800441986c0140b99af88e44aa0e0511faa294e7a77c9ea5b7720f52"
 
 VIBE_COMPARISON_PROTOCOL = "ba6d0a3c4f6b133432f969f103e9c1b0442abcd4458974170b593971f99f5991"
+MUSE_PROTOCOL = "8a67a00d32599a403126dddec1ffd22ab2d169f245744475ba45e4fb0b01810a"
 
 
 def matches_identity(row, identity):
     if row.get("mode", "explicit") != identity.get("mode", "explicit"):
         return False
     if row.get("protocol") != identity["protocol"]:
-        if row.get("protocol") == TERRA_LUNA_PROTOCOL:
+        if row.get("protocol") == MUSE_PROTOCOL:
+            if identity["client"] != "muse":
+                return False
+        elif row.get("protocol") == TERRA_LUNA_PROTOCOL:
             if identity["client"] not in ("codex", "vibeglm", "codexterra", "codexluna"):
                 return False
         elif row.get("protocol") == VIBE_COMPARISON_PROTOCOL:
