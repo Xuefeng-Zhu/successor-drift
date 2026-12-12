@@ -420,11 +420,14 @@ def summarize(out,client,include_board=False):
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--results",type=Path,default=ROOT/"results")
-    parser.add_argument("--client", choices=CLIENTS, default="codex")
+    parser.add_argument("--results", type=Path)
+    parser.add_argument("--client", choices=(*CLIENTS, "mock"), default="codex")
     parser.add_argument("--include-board",action="store_true",help="Append historical board observations")
     parser.add_argument("--stratified-only", action="store_true", help="Write only stratified-by-target.md")
     args=parser.parse_args()
+    if args.client == "mock" and (args.results is None or args.results.resolve().is_relative_to(ROOT)):
+        parser.error("Provide the temporary mock receipts directory with --results")
+    args.results = args.results or ROOT / "results"
     if args.stratified_only:
         write_target_summary(args.results)
     else:

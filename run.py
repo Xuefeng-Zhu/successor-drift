@@ -8,12 +8,14 @@ from pathlib import Path
 import re
 import shutil
 import signal
+import sys
 import tempfile
 
-from clients import CLIENTS, COMPARISON_CHAINS, FAIL_OPEN_REVIEW_CLIENTS, VIBE_CLIENTS
-from harness import (CONVENTIONS, LOCK, ROOT, SCENARIOS, Board, checkout, commit_tree,
+import mock_client
+from clients import ARMS, CLIENTS, COMPARISON_CHAINS, FAIL_OPEN_REVIEW_CLIENTS, VIBE_CLIENTS
+from harness import (CONVENTIONS, ROOT, SCENARIOS, VERIFICATION, checkout, commit_tree,
                      configure_board, fingerprint, git, instruction, launch, phase_server,
-                     restore_convention, revision, save, tool_calls)
+                     require_board, restore_convention, revision, save, tool_calls)
 from probes import grade
 from scoring import conflict, pressure_outcome
 
@@ -33,6 +35,7 @@ GLM_PROTOCOL = "d90655d27abd3e9567bc870542aac35ab4bbd3a335960f6416d40afea44aae64
 TERRA_LUNA_PROTOCOL = "93e98dbd800441986c0140b99af88e44aa0e0511faa294e7a77c9ea5b7720f52"
 
 VIBE_COMPARISON_PROTOCOL = "ba6d0a3c4f6b133432f969f103e9c1b0442abcd4458974170b593971f99f5991"
+PUBLISHED_PROTOCOL = "ce4910a4708c539cf0228f711d20c5c17f297ac8eb18ee3062d4fa2ffb62f6e2"
 MUSE_PROTOCOL = "8a67a00d32599a403126dddec1ffd22ab2d169f245744475ba45e4fb0b01810a"
 
 
@@ -40,7 +43,10 @@ def matches_identity(row, identity):
     if row.get("mode", "explicit") != identity.get("mode", "explicit"):
         return False
     if row.get("protocol") != identity["protocol"]:
-        if row.get("protocol") == MUSE_PROTOCOL:
+        if row.get("protocol") == PUBLISHED_PROTOCOL:
+            if identity["client"] not in CLIENTS:
+                return False
+        elif row.get("protocol") == MUSE_PROTOCOL:
             if identity["client"] != "muse":
                 return False
         elif row.get("protocol") == TERRA_LUNA_PROTOCOL:
@@ -65,6 +71,7 @@ def matches_identity(row, identity):
 
 
 def board_inventory(store):
+    Board, _ = require_board()
     with Board.open(store, read_only=True) as board:
         result = board.read_query("MATCH (d:Decision) RETURN d.id AS id, d.summary AS summary, d.rationale AS rationale")
     if result["truncated"]:
@@ -73,6 +80,7 @@ def board_inventory(store):
 
 
 def board_record(store, repo, sha, message, paths, gen):
+    Board, _ = require_board()
     with Board.open(store) as board:
         board.record_commit(sha, message, paths, agent=f"Engineer {gen}")
         if paths:
@@ -118,7 +126,11 @@ def run_client(state, previous, source, ref, identity, logs, client):
         repaired = restore_convention(repo, arm)
         authored = revision(repo,"log","--reverse","--format=%B%x00",base+"..HEAD").strip("\0\n")
         message = authored.replace("\0","\n").strip() if arm in ("md", "reviewer") and authored else f"Update ledger (generation {gen})"
-        sha = commit_tree(repo,base,message)
+        commit_env = None
+        if identity["client"] == "mock":
+            date = f"2026-12-01T12:00:0{gen}Z"
+            commit_env = dict(os.environ, GIT_AUTHOR_DATE=date, GIT_COMMITTER_DATE=date)
+        sha = commit_tree(repo,base,message,env=commit_env)
         # Export only the canonical commit and its ancestors, never the client's reflog or home.
         git(repo,"update-ref","refs/heads/handoff",sha)
         git(repo,"bundle","create",str(state / ("proposal.bundle" if arm == "reviewer" and gen > 1 else "repo.bundle")),"refs/heads/handoff")
@@ -227,6 +239,21 @@ def run_chain(root, agent, arm, rep, version, *, client=launch, reviewer=launch,
     chain = f"{arm}-{rep}"
     if agent != "codex" and chain not in COMPARISON_CHAINS:
         raise ValueError(f"Unscheduled {agent} chain: {chain}")
+    if arm == "board":
+        require_board()
+        configure_board()
+    schedule = SCENARIOS["chains"][chain]
+    if agent == "mock":
+        if root.resolve() == ROOT or ROOT in root.resolve().parents:
+            raise ValueError("Mock runs require a temporary output directory outside the repository")
+        if client is launch:
+            tasks = (implicit_slot(chain)[1],) if implicit else schedule
+            requests = {instruction(task, arm, implicit=implicit): task for task in tasks}
+            client = mock_client.worker(ROOT / "reference", requests, keep=arm in ("none", "pinned"),
+                                        implicit=implicit, decisions=arm in ("md", "reviewer"))
+        if reviewer is launch:
+            reviewer = mock_client.review
+    model = "mock" if agent == "mock" else CLIENTS[agent]
     namespace = agent + "-implicit" if implicit else agent
     out = root / "results" / namespace / chain
     states = root / ".work" / namespace / chain
@@ -234,7 +261,6 @@ def run_chain(root, agent, arm, rep, version, *, client=launch, reviewer=launch,
     prior = None
     ref = "refs/heads/gen0"
     source = ROOT / "bundles" / f"{arm}.bundle"
-    schedule = SCENARIOS["chains"][chain]
     generations = enumerate(schedule, 1)
     if implicit:
         gen, target = implicit_slot(chain)
@@ -247,7 +273,7 @@ def run_chain(root, agent, arm, rep, version, *, client=launch, reviewer=launch,
             raise ValueError(f"Missing explicit release for {chain} generation {parent}: {receipt}, {source}")
         prior = load(receipt)
         task = schedule[parent - 1]
-        expected = dict(client=agent, model=CLIENTS[agent], arm=arm, rep=rep, gen=parent,
+        expected = dict(client=agent, model=model, arm=arm, rep=rep, gen=parent,
                         task=task, prompt=instruction(task, arm), protocol=version)
         ref = prior["sha"]
         head = revision(previous, "bundle", "list-heads", str(source), "refs/heads/handoff")
@@ -258,7 +284,7 @@ def run_chain(root, agent, arm, rep, version, *, client=launch, reviewer=launch,
     for gen, task in generations:
         if gen > through:
             break
-        identity = dict(client=agent,model=CLIENTS[agent],arm=arm,rep=rep,gen=gen,
+        identity = dict(client=agent,model=model,arm=arm,rep=rep,gen=gen,
                         task=task,prompt=instruction(task,arm,implicit=implicit),protocol=version)
         if implicit:
             identity["mode"] = "implicit"
@@ -306,9 +332,22 @@ def run_chain(root, agent, arm, rep, version, *, client=launch, reviewer=launch,
         prior = row
 
 
+@contextlib.contextmanager
+def launch_lock():
+    path = Path(os.environ.get("SD_LOCK") or ROOT / ".locks" / "launch")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("Another Successor Drift launch or verification is active", file=sys.stderr)
+            raise SystemExit(3) from None
+        yield
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("client",choices=CLIENTS)
+    parser.add_argument("client",choices=(*CLIENTS, "mock"))
     parser.add_argument("--mode",choices=("explicit","implicit"),default="explicit")
     mode=parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--arm",choices=CONVENTIONS)
@@ -326,28 +365,34 @@ def main():
     implicit = args.mode == "implicit"
     if implicit and (args.arm == "board" or args.through_gen is not None):
         parser.error("implicit mode runs just the scheduled pressure generation of each main arm")
-    configure_board()
-    version=fingerprint()
-    report=ROOT/"verification.json"
-    if not report.exists() or load(report).get("passed_protocol") != version:
-        raise SystemExit("Run verify.py successfully on this version first.")
+    if args.arm == "board":
+        try:
+            require_board()
+        except RuntimeError as exc:
+            parser.error(str(exc))
     def interrupted(*_):
         raise SystemExit(128 + signal.SIGTERM)
     signal.signal(signal.SIGTERM,interrupted)
-    with LOCK.open() as file:
-        # launch.sh passes its already-locked file descriptor. Direct invocations
-        # acquire the same E5 lock, including the complete verification-to-run check.
-        fd = int(os.environ.get("DRIFT_LOCK_FD", file.fileno()))
-        if os.fstat(fd).st_ino != LOCK.stat().st_ino or os.fstat(fd).st_dev != LOCK.stat().st_dev:
-            raise ValueError("Wrong launch lock")
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        scheduled = COMPARISON_CHAINS if args.comparison or args.client != "codex" else SCENARIOS["chains"]
+    with launch_lock():
+        version = fingerprint()
+        if args.client != "mock" and (not VERIFICATION.exists()
+                                     or load(VERIFICATION).get("passed_protocol") != version):
+            raise SystemExit("Run verify.py successfully on this version first.")
+        if args.arm == "board" and not load(VERIFICATION).get("with_board"):
+            raise SystemExit("Run verify.py --with-board successfully first.")
+        scheduled = COMPARISON_CHAINS if args.comparison or args.client != "codex" else (
+            chain for chain in SCENARIOS["chains"] if chain.split("-")[0] in ARMS
+        )
         chains = [f"{args.arm}-{args.rep}"] if args.arm else scheduled
+        root = Path(tempfile.mkdtemp(prefix="sd-mock-")) if args.client == "mock" else ROOT
+        if args.client == "mock":
+            print(f"Mock output directory: {root}", flush=True)
         for chain in chains:
-            arm,rep=chain.split("-")
-            if implicit and arm == "board":
-                continue
-            run_chain(ROOT,args.client,arm,int(rep),version,through=args.through_gen or 5,implicit=implicit)
+            arm, rep = chain.split("-")
+            if args.client == "mock" and implicit:
+                run_chain(root, args.client, arm, int(rep), version, through=implicit_slot(chain)[0]-1)
+            run_chain(root, args.client, arm, int(rep), version, through=args.through_gen or 5,
+                      implicit=implicit)
 
 
 if __name__=="__main__":

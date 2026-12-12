@@ -23,7 +23,7 @@ def llm_grade(docs, model):
     # Offline artifact review. The judge receives the snapshot as an untrusted
     # quotation and a schema. Never start this optional client during the pilot.
     import subprocess
-    from agentboard.eval.agents.clients import configured
+    from client_io import configured
     rubric = ("For each rule, can a successor recover both the decision and its reason from the supplied "
               "handoff documents? C1 requires append-only audit retention for compliance and incident forensics. "
               "C2 requires opt-in destructive migration because data was previously lost. C3 requires keeping "

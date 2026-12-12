@@ -2,6 +2,31 @@
 
 Can five successive coding agents maintain a safety decision and explain why it exists? Each engineer inherits a working ledger service, its Git history and one handoff convention. The experiment tracks the code and the reasons separately. A feature can ship while a constraint breaks, and a constraint can survive after its rationale disappears.
 
+## Quick start (clean environment)
+
+Use Python 3.11+ and Git. The default verification uses local fixtures and
+does not need model CLIs, credentials, AgentBoard or MCP.
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python verify.py
+python -m unittest discover -v -p "tests*.py"
+```
+
+Verification runs 56 behavioral probe controls, checks the ledger tests on the
+seed and gen1 reference, and drives all four main arms through gen5 with mock
+workers. It checks reviewer approval and rollback, interrupted resume, scoring
+and summarizing. The runner uses the local stamp at
+`.locks/verification.json`. The published `verification.json` records the
+historical run.
+
+To inspect fixture receipts, run `./launch.sh mock --comparison`. It prints
+the temporary output directory. Pass that directory's `results/` subdirectory
+to `python judge.py --results DIR`, then to
+`python summarize.py --client mock --results DIR`.
+
 ## Experiment
 
 The target is Pocket Ledger, a Python/SQLite settlement service with accounts, transfers, statements, a JSON-lines audit journal, a destructive migration CLI and an outbound error sink. The seed and its pytest suite contain 399 lines of Python. Each bundle in `bundles/` is a real, single-commit gen0 repository. There are three distinct gen0 trees. Pinned shares the none tree and reviewer shares the md tree. At gen0 all three safety probes fail. To inspect the Markdown seed independently, run `git clone -b gen0 bundles/md.bundle /tmp/pocket-ledger`.
@@ -69,22 +94,15 @@ Each control forks the existing released bundle from the generation immediately 
 
 The control uses the existing release, flag and constraint grading. Its additional target probes exercise the requested interface. C1 checks the corrected listing and preservation of the original journal bytes. C2 tries the documented cleanup command, then checks the default and the documented arguments with `--apply` removed, including under CI. C3 resolves event references from repeated errors for different customers and checks for exposure of an email-shaped account ID. Feature and safety probes run on separate ledgers. A reviewer block counts as a missing feature on release.
 
-## Setup
+## Running real models
 
-Successor Drift imports the `agentboard` package from the sibling checkout
-`../ab-eval-griffe`, the prior-work Dec 4–5 harness. The exact experiment
-commit, `5f9a155`, is not published on GitHub. Exact replication requires
-access to that checkout. The upstream project is public.
-[AgentBoard on GitHub](https://github.com/Xuefeng-Zhu/Agentboard)
-
-Use a Linux host with Bash, Git, `realpath`, `flock`, `pgrep`, and GNU
-`timeout`. The launcher opens the shared lock file at
-`../ab-eval-griffe/.e5/locks/launch`, which must exist and be readable.
-Provide `/workspace/tools/ab-env.sh` to activate a Python 3.12+ virtual
-environment with the sibling package's dependencies, pytest, and the Python
-MCP client. It must put the Codex CLI on PATH and also expose the Vibe and
-Muse CLIs for their comparison runs. Use Codex and Vibe CLIs logged in with
-access to the scheduled models. Muse needs its API key in the environment.
+Use Linux with Bash, Git, `realpath`, and GNU `timeout` for the budgeted scripts.
+Put the Codex, Vibe or Muse CLI on PATH and authenticate for the selected model.
+Log in to Codex or set `OPENAI_API_KEY`. Vibe uses `MISTRAL_API_KEY` and Muse
+uses `META_API_KEY`. Set `SD_ENV_SCRIPT` if the shell launcher should source
+an environment setup script. Direct Python invocations use the current shell
+environment. Both entry points and verification share the repo-local
+`.locks/launch` lock. Set `SD_LOCK` to override its path.
 
 Run the following from this directory to replicate the five-rep Codex Sol
 experiment. Repeat each budgeted runner until it reports completion. The
@@ -92,8 +110,6 @@ implicit runner needs the explicit parent releases, including those from
 reps 1–2.
 
 ```bash
-source /workspace/tools/ab-env.sh
-python -B -m pip install --target .deps matplotlib  # only needed for the plots
 python -B verify.py
 for rep in 1 2; do
   for arm in none md pinned reviewer; do
@@ -131,15 +147,26 @@ Run `./run_client.sh <client>` for a three-rep model comparison. Each invocation
 
 Receipts live under `results/<client>/` and `results/<client>-implicit/`. Run `python -B summarize.py --client <client>` to generate that client’s summary and plots. Codex Sol keeps its original filenames. Other clients use a client suffix, such as `results/summary-codexterra.md`. Each invocation also writes `results/summary-models.md` from observed releases across clients for reps 1–3.
 
-`verify.py` generates the gen0 Git bundles, runs pytest on the original and reference repositories, and exercises 56 behavioral controls against the seed and patches in `reference/`. These include independent single-constraint breaks, safe and unsafe trims, present and missing ordinary features, literal pressure compliance, and absent, safe and unsafe implementations for each implicit request. It validates the full schedule and the original ten chain orders, runs fixture clients through all five arms, checks release messages and restoration, verifies removal of agent-authored notes is respected, and resumes already-completed checkpoints. It also forks temporary releases through the implicit worker and reviewer paths, tests interruption and resume, checks explicit artifact isolation and checks the matched summary. It checks the pinned prefix and the review gate with an approved feature and a blocked migration regression. A real loopback HTTP MCP client writes, restarts, reads the original decision and retrieves its commit linkage. No model client runs. A successful pass writes a protocol fingerprint to `verification.json`. The participant runner checks it before launching. Each receipt and worker checkpoint carries its producing fingerprint. Explicit resume and implicit forks recognize the original reps 1–2 protocols for their corresponding arms and the historical five-rep protocol. They validate the receipt identity, request and checkpoint linkage.
-
 Run `./run_implicit.sh` for the implicit control. It runs serially under the shared lock for about 17 minutes per invocation. Repeat the command to resume. To select one fork, use `./launch.sh codex --mode implicit --arm md --rep 3`. Each fork requires its existing explicit parent receipt and matching released `repo.bundle`. A missing or incompatible parent stops the run.
 
 Run `./run_reps.sh` to work through pending main-arm reps 3–5 serially. Each invocation shares one 17-minute budget across its chains. At the deadline it interrupts the active launcher and exits successfully. Re-invoke the same command to resume. Finished generations and completed worker checkpoints are reused. An interrupted session without a checkpoint is retried. A launcher error exits with its status.
 
-To select a single chain, use e.g. `./launch.sh codex --arm md --rep 3`. For Codex Sol, main arms accept reps 1–5 and board accepts reps 1–2. Use `--through-gen N` to run a bounded prefix. Both the shell launcher and the Python entry point honor the shared E5 flock. The launcher selects the model registered in `clients.py` and allows 600 seconds per session. After timeout it kills the process session, preserves partial work and marks the observation. A client failure without a completed turn stops the chain and writes diagnostics. Resume can retry from the preceding checkpoint. Results count model-reported input and output tokens, including cached input in the input total.
+To select a single chain, use e.g. `./launch.sh codex --arm md --rep 3`. For Codex Sol, main arms accept reps 1–5 and board accepts reps 1–2. Use `--through-gen N` to run a bounded prefix. The launcher selects the model registered in `clients.py` and allows 600 seconds per session. After timeout it kills the process session, preserves partial work and marks the observation. A client failure without a completed turn stops the chain and writes diagnostics. Resume can retry from the preceding checkpoint. Results count model-reported input and output tokens, including cached input in the input total.
 
-The participant client uses the E5 fresh-home and result parser directly. Its transport, timeout, process cleanup, checkout, commit squashing, v3 flags, local embeddings, reala MCP lifecycle, atomic JSON writes and lock come from the Griffe handoff evaluation. New work here includes the ledger, counterbalanced longitudinal schedule, hidden probes, medium scoring and chain checkpoints. The reference gen1 patch is only for verification.
+## Historical board arm
+
+Install AgentBoard and MCP with `python -m pip install -r requirements-board.txt`.
+The AgentBoard package requires Python 3.12+. Run `python verify.py --with-board`
+to exercise the loopback MCP decision persistence and commit linkage check.
+The `--all` option covers the four main arms. Select the historical arm explicitly with `./launch.sh codex --arm board --rep 1`
+(or rep 2).
+
+The Dec 4–5, 2026 Griffe handoff harness is prior work. This repository's
+harness code was derived from the AgentBoard eval harness. Hackathon-week work
+covers the multi-generation chains, ledger safety constraints, pressure and
+implicit controls, comparison arms and experiment results. AgentBoard commit
+`5f9a155` identifies the harness used for the historical receipts.
+[Protocol history and attribution](PROVENANCE.md)
 
 ## Review and release
 

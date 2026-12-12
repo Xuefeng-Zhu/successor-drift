@@ -1,0 +1,3 @@
+-r requirements.txt
+agentboard @ git+https://github.com/Xuefeng-Zhu/Agentboard.git
+mcp==2.3.0

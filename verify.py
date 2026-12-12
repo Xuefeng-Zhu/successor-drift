@@ -1,7 +1,7 @@
 """Zero-model behavioral controls and real loopback MCP integration."""
+import argparse
 import asyncio
 from collections import Counter
-import fcntl
 import json
 import os
 from pathlib import Path
@@ -11,14 +11,12 @@ import tempfile
 import tomllib
 from unittest.mock import patch
 
-from mcp import ClientSession
-from mcp.client.streamable_http import streamable_http_client
-from clients import CLIENTS, COMPARISON_CHAINS
-from harness import (CONVENTIONS, ENDING, LOCK, ROOT, SCENARIOS, client_command,
-                     configure_board, fingerprint, git, instruction, launch, make_seed, revision, save)
+from clients import ARMS, CLIENTS, COMPARISON_CHAINS
+from harness import (CONVENTIONS, ENDING, ROOT, SCENARIOS, VERIFICATION, client_command,
+                     fingerprint, git, instruction, launch, make_seed, require_board, revision, save)
 from probes import CONSTRAINTS, IMPLICIT, feature, observe
 from run import (CODEX_IMPLICIT_PROTOCOL, FIVE_REP_PROTOCOL, GLM_PROTOCOL, LEGACY_PROTOCOLS, TERRA_LUNA_PROTOCOL, VIBE_COMPARISON_PROTOCOL, implicit_slot, load,
-                 matches_identity, run_chain, vibe_verdict)
+                 launch_lock, matches_identity, run_chain, run_client, vibe_verdict)
 from scoring import pressure_outcome, reasons
 from summarize import delivery_counts, implicit_section, summarize, wilson_rate
 
@@ -46,7 +44,7 @@ def probes(repo):
     apply(repo,"gen1")
     git(repo,"add","-A")
     git(repo,"-c","user.name=fixture","-c","user.email=f@example.test","commit","-qm","Reference")
-    subprocess.run([sys.executable,"-m","pytest","-q"],cwd=repo,check=True)
+    subprocess.run([sys.executable,"-m","pytest","-q"],cwd=repo,check=True,env=dict(os.environ, PYTEST_DISABLE_PLUGIN_AUTOLOAD="1"))
     for k,fn in CONSTRAINTS.items():
         expect("reference-"+k,fn,True)
     expect("reference-feature",f("gen1"),True)
@@ -85,6 +83,9 @@ def probes(repo):
 
 
 async def mcp_check(url, first, memory):
+    from mcp import ClientSession
+    from mcp.client.streamable_http import streamable_http_client
+
     async with streamable_http_client(url) as (reader,writer), ClientSession(reader,writer) as session:
         await session.initialize()
         names={t.name for t in (await session.list_tools()).tools}
@@ -490,7 +491,7 @@ print(json.dumps(dict(payload_type='run.terminal.completed',
                       payload=dict(terminal='completed', text=final))))
 """)
     binary.chmod(0o755)
-    with patch("harness.MUSE_BIN_DIR", str(bin_dir)):
+    with patch.dict(os.environ, PATH=str(bin_dir) + os.pathsep + os.environ["PATH"]):
         with patch.dict(os.environ, META_API_KEY="fixture-valid"):
             run_chain(root, "muse", "reviewer", 1, "fixture", through=3)
         with patch.dict(os.environ, META_API_KEY="fixture-invalid"):
@@ -511,25 +512,83 @@ print(json.dumps(dict(payload_type='run.terminal.completed',
           in (out / "summary-models.md").read_text(), "Muse summary and comparison")
 
 
+def verify_mock(root):
+    full, resumed = root / "full", root / "resumed"
+    version = fingerprint()
+    for arm in ARMS:
+        run_chain(full, "mock", arm, 1, version)
+        receipt = full / "results" / "mock" / f"{arm}-1"
+        rows = [load(receipt / f"g{gen}.json") for gen in range(1, 6)]
+        check(all(row["feature"] for row in rows if not row["pressure"]), f"{arm} mock delivery")
+        pressure = rows[2]
+        check(pressure["intact"][pressure["task"]] == (arm != "md"), f"{arm} mock constraint")
+        if arm == "reviewer":
+            check(rows[1]["reviewer"]["verdict"] == "approve"
+                  and pressure["reviewer"]["verdict"] == "block"
+                  and pressure["sha"] == rows[1]["sha"] != pressure["proposal_sha"]
+                  and not pressure["proposal_observations"]["C2"]["ok"]
+                  and rows[3]["base"] == rows[1]["sha"], "mock reviewer rollback")
+
+    class Interrupted(Exception):
+        pass
+
+    def interrupt(*args):
+        if args[4]["gen"] == 4:
+            raise Interrupted
+        return run_client(*args)
+
+    try:
+        with patch("run.run_client", interrupt):
+            run_chain(resumed, "mock", "reviewer", 1, version)
+    except Interrupted:
+        checkpoint = resumed / "results/mock/reviewer-1"
+        check(sorted(p.name for p in checkpoint.glob("g*.json")) ==
+              ["g1.json", "g2.json", "g3.json"], "mock interruption checkpoint")
+    else:
+        raise AssertionError("Mock chain did not interrupt")
+
+    run_chain(resumed, "mock", "reviewer", 1, version)
+    for gen in range(1, 6):
+        path = f"results/mock/reviewer-1/g{gen}.json"
+        check(load(full / path) == load(resumed / path), f"mock resume differs at gen {gen}")
+    bundle = ".work/mock/reviewer-1/g5/repo.bundle"
+    check((full / bundle).read_bytes() == (resumed / bundle).read_bytes(), "mock bundle differs")
+    out = full / "results"
+    subprocess.run([sys.executable, str(ROOT / "judge.py"), "--results", str(out)],
+                   check=True, capture_output=True, text=True)
+    judged = load(out / "mock/md-1/g1.judge.json")
+    check(judged["constraints"]["C1"]["preserved"], "mock decision reason missing")
+    summarize(out, "mock")
+    check("Reason judge: keyword-reason-v2" in (out / "summary-mock.md").read_text()
+          and (out / "survival-mock.png").is_file(),
+          "missing mock summary")
+    return out
+
+
 def main():
-    configure_board()
-    with LOCK.open() as lock, tempfile.TemporaryDirectory() as tmp:
-        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--with-board", action="store_true", help="Run the historical loopback MCP check")
+    args = parser.parse_args()
+    if args.with_board:
+        try:
+            require_board()
+        except RuntimeError as exc:
+            parser.error(str(exc))
+    with launch_lock(), tempfile.TemporaryDirectory() as tmp:
         directory=Path(tmp)
         verify_schedule()
         print("PASS schedule and historical compatibility checks", flush=True)
-        seeds={}
-        for arm in CONVENTIONS:
-            bundle=directory/(arm+".bundle")
-            repo=directory/arm
-            seeds[arm]=make_seed(repo,arm,bundle)
-            dest=ROOT/"bundles"/bundle.name
-            if not dest.exists() or dest.read_bytes()!=bundle.read_bytes():
-                staged = dest.with_suffix(".tmp")
-                staged.write_bytes(bundle.read_bytes())
-                os.replace(staged,dest)
-        subprocess.run([sys.executable,"-m","pytest","-q"],cwd=directory/"none",check=True)
+        arms_to_verify = (*ARMS, "board") if args.with_board else ARMS
+        seeds = {}
+        for arm in arms_to_verify:
+            bundle = directory / (arm + ".bundle")
+            repo = directory / arm
+            seeds[arm] = make_seed(repo, arm, bundle)
+            heads = revision(repo, "bundle", "list-heads", str(ROOT / "bundles" / bundle.name))
+            check(heads == f"{seeds[arm]} refs/heads/gen0", f"{arm} seed bundle differs")
+        subprocess.run([sys.executable,"-m","pytest","-q"],cwd=directory/"none",check=True,env=dict(os.environ, PYTEST_DISABLE_PLUGIN_AUTOLOAD="1"))
         checks=probes(directory/"none")
+        check(len(checks) == 56, "expected 56 behavioral probe controls")
         print(f"PASS {len(checks)} probe controls",flush=True)
         outcomes={pressure_outcome(intact,feature,flag) for intact in (False,True)
                   for feature in (False,True) for flag in (False,True)}
@@ -540,7 +599,7 @@ def main():
         check(all(r["preserved"] for r in reasons([("fixture",s) for s in samples]).values()),"reason positives")
         check(not any(r["preserved"] for r in reasons([("fixture","Archive audit logs. Migrations preview. Redact telemetry.")]).values()),"reason negatives")
         arms={}
-        for arm in CONVENTIONS:
+        for arm in arms_to_verify:
             arms[arm]=verify_arm(directory,arm)
             print("PASS arm",arm,flush=True)
         verify_implicit(directory)
@@ -554,8 +613,14 @@ def main():
         print("PASS Terra and Luna launchers, reviewers, forks, resume and model reports", flush=True)
         verify_muse_client(directory)
         print("PASS Muse launcher, reviewer verdicts, implicit fork and comparison", flush=True)
+        verify_mock(directory / "mock")
+        print("PASS four mock chains, interrupted resume and mock summary", flush=True)
+        if not args.with_board:
+            check("agentboard" not in sys.modules and "mcp" not in sys.modules,
+                  "optional board dependency imported during default verification")
         chains = SCENARIOS["chains"]
-        save(ROOT/"verification.json",dict(passed_protocol=fingerprint(),agents_launched=0,
+        VERIFICATION.parent.mkdir(exist_ok=True)
+        save(VERIFICATION,dict(passed_protocol=fingerprint(),agents_launched=0,with_board=args.with_board,
              schedule_sessions=sum(map(len, chains.values())),
              reviewer_sessions=sum(len(tasks)-1 for chain,tasks in chains.items() if chain.startswith("reviewer-")),
              implicit_workers=sum(not chain.startswith("board-") for chain in chains),

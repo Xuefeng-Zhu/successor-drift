@@ -7,3 +7,5 @@ results/
 *.log
 .env
 *.mp4
+.locks/
+.venv/
